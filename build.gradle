@@ -18,6 +18,8 @@ buildscript {
 
 allprojects {
     repositories {
+        maven { url 'https://maven.scijava.org/content/repositories/public' }
+        maven { url 'https://maven.aliyun.com/repository/jcenter' }
         jcenter()
         mavenCentral()
         google()
