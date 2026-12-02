@@ -75,8 +75,14 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Prepare Android SDK command-line tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}" || { echo "::error::ANDROID_HOME chưa được runner cấu hình."; exit 1; }
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          yes_input="$(printf 'y\\n%.0s' {1..100})"
+          sdkmanager --sdk_root="$ANDROID_HOME" --licenses <<< "$yes_input"
 
       - name: Install detected Android SDK packages
         shell: bash
