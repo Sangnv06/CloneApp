@@ -59,7 +59,7 @@ jobs:
           build_tools = sorted(set(re.findall(r"buildToolsVersion\s*(?:=\s*)?['\"]([^'\"]+)", texts)))
           cmakes = sorted(set(re.findall(r"cmakeVersion\s*(?:=\s*)?['\"]([^'\"]+)", texts)))
           if glob.glob("**/CMakeLists.txt", recursive=True) and not cmakes:
-              cmakes = ["3.10.2"]
+              cmakes = ["3.22.1"]
           print(f"Gradle Wrapper={gradle}; AGP={agp}; JDK={jdk}; compileSdk={sorted(set(sdks))}; Build Tools={build_tools}; CMake={cmakes}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
               f.write(f"gradle={gradle}\nAGP={agp}\njava-version={jdk}\n")
