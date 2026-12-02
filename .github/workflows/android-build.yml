@@ -80,9 +80,11 @@ jobs:
         run: |
           set -euo pipefail
           test -n "${ANDROID_HOME:-}" || { echo "::error::ANDROID_HOME chưa được runner cấu hình."; exit 1; }
-          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          test -x "$SDKMANAGER" || { echo "::error::Không tìm thấy sdkmanager trong Android SDK."; exit 1; }
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
           yes_input="$(printf 'y\\n%.0s' {1..100})"
-          sdkmanager --sdk_root="$ANDROID_HOME" --licenses <<< "$yes_input"
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses <<< "$yes_input"
 
       - name: Install detected Android SDK packages
         shell: bash
