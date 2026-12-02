@@ -186,6 +186,26 @@ jobs:
           done
           echo "APK integrity, package, ABI, signature and manifest checks passed for ${#apks[@]} APK(s)." | tee -a validation/apk-validation.txt
 
+      - name: Install 64-bit APK on Android emulator
+        if: steps.validate.outcome == 'success'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: arm64-v8a
+          profile: pixel_2
+          disable-animations: true
+          emulator-options: -no-window -no-audio -no-boot-anim
+          script: |
+            set -euo pipefail
+            apk="$(find app/build/outputs/apk -type f -name '*BlackBox64*debug.apk' | head -1)"
+            test -n "$apk" || { echo "::error::Không tìm thấy APK BlackBox64 để thử cài."; exit 1; }
+            package="$(sed -n "s/^package: name='\\([^']*\\)'.*/\\1/p" < <("$ANDROID_HOME/build-tools/29.0.2/aapt" dump badging "$apk") | head -1)"
+            test -n "$package" || { echo "::error::Không đọc được package name của APK 64-bit."; exit 1; }
+            adb install -r "$apk"
+            adb shell pm path "$package"
+            echo "Cài đặt APK 64-bit trên Android emulator thành công: $package"
+
       - name: Upload APK files
         if: always()
         uses: actions/upload-artifact@v4
