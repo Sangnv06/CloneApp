@@ -117,14 +117,14 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew --no-daemon :app:tasks --all > gradle-tasks.txt 2>&1
-          mapfile -t assemble_tasks < <(grep -E '^[[:space:]]*assemble[A-Za-z0-9]*Debug([[:space:]]+-|$)' gradle-tasks.txt | grep -v 'Beta' | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
+          mapfile -t assemble_tasks < <(grep -E '^[[:space:]]*assemble[A-Za-z0-9]+Debug([[:space:]]+-|$)' gradle-tasks.txt | grep -v 'Beta' | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
           if [ "${#assemble_tasks[@]}" -eq 0 ]; then
             echo "::error::Không tìm thấy assemble*Debug task trong module app."
             cat gradle-tasks.txt
             exit 1
           fi
           printf '%s\n' "${assemble_tasks[@]}" | tee assemble-tasks.txt
-          mapfile -t tests < <(grep -E '^[[:space:]]*test[A-Za-z0-9]*DebugUnitTest([[:space:]]+-|$)' gradle-tasks.txt | grep -v 'Beta' | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
+          mapfile -t tests < <(grep -E '^[[:space:]]*test[A-Za-z0-9]+DebugUnitTest([[:space:]]+-|$)' gradle-tasks.txt | grep -v 'Beta' | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
           if [ "${#tests[@]}" -eq 0 ]; then
             echo "Không có unit-test task; đánh dấu SKIPPED."
             echo "has-tests=false" >> "$GITHUB_OUTPUT"
@@ -137,11 +137,11 @@ jobs:
         id: build
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
           while IFS= read -r task; do
             [ -n "$task" ] || continue
             echo "===== Building $task ====="
-            ./gradlew --no-daemon "$task"
+            ./gradlew --no-daemon "$task" </dev/null
           done < assemble-tasks.txt 2>&1 | tee build.log
 
       - name: Run unit tests when available
@@ -149,11 +149,11 @@ jobs:
         if: steps.tasks.outputs.has-tests == 'true'
         shell: bash
         run: |
-          set -o pipefail
+          set -euo pipefail
           while IFS= read -r task; do
             [ -n "$task" ] || continue
             echo "===== Running $task ====="
-            ./gradlew --no-daemon "$task"
+            ./gradlew --no-daemon "$task" </dev/null
           done < unit-test-tasks.txt 2>&1 | tee unit-tests.log
 
       - name: Validate APK package, ABI, signature and installability metadata
@@ -200,6 +200,13 @@ jobs:
             grep -q 'E: application' "validation/$base.manifest.txt" || { echo "::error::Manifest APK không có application."; exit 1; }
           done
           echo "APK integrity, package, ABI, signature and manifest checks passed for ${#apks[@]} APK(s)." | tee -a validation/apk-validation.txt
+
+      - name: Set up JDK 17 for Android emulator SDK tools
+        if: steps.validate.outcome == 'success'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - name: Install 64-bit APK on Android emulator
         if: steps.validate.outcome == 'success'
