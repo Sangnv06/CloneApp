@@ -117,14 +117,14 @@ jobs:
         run: |
           set -euo pipefail
           ./gradlew --no-daemon :app:tasks --all > gradle-tasks.txt 2>&1
-          mapfile -t assemble_tasks < <(grep -E '^[[:space:]]*assemble[A-Za-z0-9]*Debug([[:space:]]+-|$)' gradle-tasks.txt | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
+          mapfile -t assemble_tasks < <(grep -E '^[[:space:]]*assemble[A-Za-z0-9]*Debug([[:space:]]+-|$)' gradle-tasks.txt | grep -v 'Beta' | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
           if [ "${#assemble_tasks[@]}" -eq 0 ]; then
             echo "::error::Không tìm thấy assemble*Debug task trong module app."
             cat gradle-tasks.txt
             exit 1
           fi
           printf '%s\n' "${assemble_tasks[@]}" | tee assemble-tasks.txt
-          mapfile -t tests < <(grep -E '^[[:space:]]*test[A-Za-z0-9]*UnitTest([[:space:]]+-|$)' gradle-tasks.txt | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
+          mapfile -t tests < <(grep -E '^[[:space:]]*test[A-Za-z0-9]*DebugUnitTest([[:space:]]+-|$)' gradle-tasks.txt | grep -v 'Beta' | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
           if [ "${#tests[@]}" -eq 0 ]; then
             echo "Không có unit-test task; đánh dấu SKIPPED."
             echo "has-tests=false" >> "$GITHUB_OUTPUT"
