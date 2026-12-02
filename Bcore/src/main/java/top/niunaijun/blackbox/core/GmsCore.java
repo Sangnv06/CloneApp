@@ -131,6 +131,7 @@ public class GmsCore {
 
     public static boolean isInstalledGoogleService(int userId) {
         return BlackBoxCore.get().isInstalled(GMS_PKG, userId)
-                && BlackBoxCore.get().isInstalled(GSF_PKG, userId);
+                && BlackBoxCore.get().isInstalled(GSF_PKG, userId)
+                && BlackBoxCore.get().isInstalled(VENDING_PKG, userId);
     }
 }
