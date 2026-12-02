@@ -25,7 +25,6 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      # Read project configuration before selecting Java or installing SDK packages.
       - name: Detect Gradle, AGP, JDK and Android SDK requirements
         id: detect
         shell: bash
@@ -40,14 +39,11 @@ jobs:
           if not gm:
               raise SystemExit("Không đọc được phiên bản Gradle từ Gradle Wrapper.")
           gradle = gm.group(1)
-          files = []
-          for p in glob.glob("**/*.gradle", recursive=True) + glob.glob("**/*.gradle.kts", recursive=True):
-              if "/build/" not in p and "/.gradle/" not in p:
-                  files.append(p)
+          files = [p for p in glob.glob("**/*.gradle", recursive=True) + glob.glob("**/*.gradle.kts", recursive=True) if "/build/" not in p and "/.gradle/" not in p]
           texts = "\n".join(open(p, encoding="utf-8", errors="ignore").read() for p in files)
           agps = re.findall(r"(?:com\.android\.tools\.build:gradle:|com\.android\.application['\"]?\s+version\s+|com\.android\.library['\"]?\s+version\s+)([0-9]+(?:\.[0-9]+)+(?:[-.][A-Za-z0-9]+)?)", texts)
           if not agps:
-              raise SystemExit("Không tự phát hiện được Android Gradle Plugin (AGP); dừng để tránh chọn JDK sai.")
+              raise SystemExit("Không tự phát hiện được AGP; dừng để tránh chọn JDK sai.")
           agp = sorted(agps, key=lambda s: tuple(int(x) for x in re.findall(r"\d+", s)[:3]))[-1]
           nums = tuple(int(x) for x in re.findall(r"\d+", agp)[:2])
           if nums[0] >= 8:
@@ -60,13 +56,13 @@ jobs:
           sdks += [int(x) for x in re.findall(r"compileSdk\s*=\s*(\d+)", texts)]
           if not sdks:
               raise SystemExit("Không phát hiện được compileSdk; kiểm tra cấu hình dự án.")
-          build_tools = sorted(set(re.findall(r"buildToolsVersion\s+['\"]([^'\"]+)", texts)))
-          cmakes = sorted(set(re.findall(r"cmake\s+['\"]([^'\"]+)", texts)))
-          print(f"Gradle Wrapper: {gradle}; AGP: {agp}; JDK: {jdk}; compileSdk: {sorted(set(sdks))}; Build Tools: {build_tools}; CMake: {cmakes}")
+          build_tools = sorted(set(re.findall(r"buildToolsVersion\s*(?:=\s*)?['\"]([^'\"]+)", texts)))
+          cmakes = sorted(set(re.findall(r"cmakeVersion\s*(?:=\s*)?['\"]([^'\"]+)", texts)))
+          if glob.glob("**/CMakeLists.txt", recursive=True) and not cmakes:
+              cmakes = ["3.10.2"]
+          print(f"Gradle Wrapper={gradle}; AGP={agp}; JDK={jdk}; compileSdk={sorted(set(sdks))}; Build Tools={build_tools}; CMake={cmakes}")
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"gradle={gradle}\n")
-              f.write(f"agp={agp}\n")
-              f.write(f"java-version={jdk}\n")
+              f.write(f"gradle={gradle}\nAGP={agp}\njava-version={jdk}\n")
               f.write(f"platforms={' '.join('platforms;android-'+str(v) for v in sorted(set(sdks)))}\n")
               f.write(f"build-tools={' '.join('build-tools;'+v for v in build_tools)}\n")
               f.write(f"cmake={' '.join('cmake;'+v for v in cmakes)}\n")
@@ -98,30 +94,27 @@ jobs:
           set -euo pipefail
           java -version 2>&1 | tee toolchain.log
           ./gradlew --version 2>&1 | tee -a toolchain.log
-          echo "Detected AGP=${{ steps.detect.outputs.agp }} Gradle=${{ steps.detect.outputs.gradle }} JDK=${{ steps.detect.outputs.java-version }}" | tee -a toolchain.log
+          echo "Detected AGP=${{ steps.detect.outputs.AGP }} Gradle=${{ steps.detect.outputs.gradle }} JDK=${{ steps.detect.outputs.java-version }}" | tee -a toolchain.log
 
-      - name: Discover build and unit-test tasks
+      - name: Discover app build and unit-test tasks
         id: tasks
         shell: bash
         run: |
           set -euo pipefail
-          ./gradlew --no-daemon tasks --all > gradle-tasks.txt 2>&1
-          # Current app has BlackBox32/BlackBox64 flavors. Discover all app debug assemble tasks.
+          ./gradlew --no-daemon :app:tasks --all > gradle-tasks.txt 2>&1
           mapfile -t assemble_tasks < <(grep -E '^[[:space:]]*assemble[A-Za-z0-9]*Debug([[:space:]]+-|$)' gradle-tasks.txt | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
           if [ "${#assemble_tasks[@]}" -eq 0 ]; then
-            echo "::error::Không tìm thấy assemble*Debug task cho module app."
+            echo "::error::Không tìm thấy assemble*Debug task trong module app."
             cat gradle-tasks.txt
             exit 1
           fi
           printf '%s\n' "${assemble_tasks[@]}" | tee assemble-tasks.txt
-          printf 'tasks<<EOF\n%s\nEOF\n' "$(printf '%s\n' "${assemble_tasks[@]}")" >> "$GITHUB_OUTPUT"
           mapfile -t tests < <(grep -E '^[[:space:]]*test[A-Za-z0-9]*UnitTest([[:space:]]+-|$)' gradle-tasks.txt | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
           if [ "${#tests[@]}" -eq 0 ]; then
-            echo "Không tìm thấy unit-test task trong module app; unit test sẽ được đánh dấu SKIPPED."
+            echo "Không có unit-test task; đánh dấu SKIPPED."
             echo "has-tests=false" >> "$GITHUB_OUTPUT"
           else
             printf '%s\n' "${tests[@]}" | tee unit-test-tasks.txt
-            printf 'test_tasks<<EOF\n%s\nEOF\n' "$(printf '%s\n' "${tests[@]}")" >> "$GITHUB_OUTPUT"
             echo "has-tests=true" >> "$GITHUB_OUTPUT"
           fi
 
@@ -158,7 +151,7 @@ jobs:
           shopt -s globstar nullglob
           apks=(app/build/outputs/apk/**/*.apk)
           if [ "${#apks[@]}" -eq 0 ]; then
-            echo "::error::Build báo thành công nhưng không tìm thấy APK."
+            echo "::error::Không tìm thấy APK sau khi build."
             exit 1
           fi
           BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
@@ -166,16 +159,32 @@ jobs:
           APKSIGNER="$BUILD_TOOLS/apksigner"
           : > validation/apk-validation.txt
           for apk in "${apks[@]}"; do
+            base="$(basename "$apk")"
+            badging="validation/$base.badging.txt"
+            signature="validation/$base.signature.txt"
             echo "===== $apk =====" | tee -a validation/apk-validation.txt
             unzip -t "$apk" >> validation/apk-validation.txt
-            "$AAPT" dump badging "$apk" > "validation/$(basename "$apk").badging.txt"
-            grep -m1 "^package:" "validation/$(basename "$apk").badging.txt" | tee -a validation/apk-validation.txt
-            grep -m1 "^native-code:" "validation/$(basename "$apk").badging.txt" | tee -a validation/apk-validation.txt || true
-            "$APKSIGNER" verify --verbose --print-certs "$apk" | tee -a validation/apk-validation.txt
-            "$AAPT" dump badging "$apk" | grep -q "^package: name='" || { echo "::error::Không đọc được package name: $apk"; exit 1; }
-            grep -q "Verified" validation/apk-validation.txt || { echo "::error::APK chưa xác minh được chữ ký: $apk"; exit 1; }
+            "$AAPT" dump badging "$apk" > "$badging"
+            pkg="$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$badging" | head -1)"
+            [ -n "$pkg" ] || { echo "::error::Không đọc được package name: $apk"; exit 1; }
+            echo "Package: $pkg" | tee -a validation/apk-validation.txt
+            "$AAPT" dump badging "$apk" | grep -m1 "^sdkVersion:" | tee -a validation/apk-validation.txt || true
+            "$AAPT" dump badging "$apk" | grep -m1 "^native-code:" | tee -a validation/apk-validation.txt || true
+            unzip -Z1 "$apk" | grep '^lib/' | cut -d/ -f2 | sort -u > "validation/$base.abis.txt" || true
+            echo "Native ABIs: $(tr '\n' ' ' < "validation/$base.abis.txt")" | tee -a validation/apk-validation.txt
+            "$APKSIGNER" verify --verbose --print-certs "$apk" > "$signature" 2>&1
+            cat "$signature" | tee -a validation/apk-validation.txt
+            if [[ "$base" == *BlackBox32* ]]; then
+              [[ "$pkg" == *blackboxa32 ]] || { echo "::error::Package không đúng flavor 32-bit: $pkg"; exit 1; }
+              grep -qx 'armeabi-v7a' "validation/$base.abis.txt" || { echo "::error::APK 32-bit thiếu ABI armeabi-v7a."; exit 1; }
+            elif [[ "$base" == *BlackBox64* ]]; then
+              [[ "$pkg" == *blackboxa64 ]] || { echo "::error::Package không đúng flavor 64-bit: $pkg"; exit 1; }
+              grep -qx 'arm64-v8a' "validation/$base.abis.txt" || { echo "::error::APK 64-bit thiếu ABI arm64-v8a."; exit 1; }
+            fi
+            "$AAPT" dump xmltree "$apk" AndroidManifest.xml > "validation/$base.manifest.txt"
+            grep -q 'E: application' "validation/$base.manifest.txt" || { echo "::error::Manifest APK không có application."; exit 1; }
           done
-          printf 'APK validation completed for %s APK(s).\n' "${#apks[@]}" | tee -a validation/apk-validation.txt
+          echo "APK integrity, package, ABI, signature and manifest checks passed for ${#apks[@]} APK(s)." | tee -a validation/apk-validation.txt
 
       - name: Upload APK files
         if: always()
