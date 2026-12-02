@@ -68,6 +68,13 @@ jobs:
               f.write(f"cmake={' '.join('cmake;'+v for v in cmakes)}\n")
           PY
 
+      # Current Android command-line tools require JDK 17, independently of the project's Gradle JDK.
+      - name: Set up JDK 17 for Android SDK tools
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
