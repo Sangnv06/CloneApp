@@ -17,42 +17,191 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    timeout-minutes: 60
+    timeout-minutes: 75
+    env:
+      GRADLE_OPTS: -Dorg.gradle.daemon=false
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: Set up JDK 8
+      # Read project configuration before selecting Java or installing SDK packages.
+      - name: Detect Gradle, AGP, JDK and Android SDK requirements
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f ./gradlew || { echo "::error::Không tìm thấy Gradle Wrapper."; exit 1; }
+          chmod +x ./gradlew
+          python3 - <<'PY'
+          import glob, os, re
+          wrapper = open("gradle/wrapper/gradle-wrapper.properties", encoding="utf-8").read()
+          gm = re.search(r"gradle-([0-9]+(?:\.[0-9]+)+)(?:-[^/]*)?\.zip", wrapper)
+          if not gm:
+              raise SystemExit("Không đọc được phiên bản Gradle từ Gradle Wrapper.")
+          gradle = gm.group(1)
+          files = []
+          for p in glob.glob("**/*.gradle", recursive=True) + glob.glob("**/*.gradle.kts", recursive=True):
+              if "/build/" not in p and "/.gradle/" not in p:
+                  files.append(p)
+          texts = "\n".join(open(p, encoding="utf-8", errors="ignore").read() for p in files)
+          agps = re.findall(r"(?:com\.android\.tools\.build:gradle:|com\.android\.application['\"]?\s+version\s+|com\.android\.library['\"]?\s+version\s+)([0-9]+(?:\.[0-9]+)+(?:[-.][A-Za-z0-9]+)?)", texts)
+          if not agps:
+              raise SystemExit("Không tự phát hiện được Android Gradle Plugin (AGP); dừng để tránh chọn JDK sai.")
+          agp = sorted(agps, key=lambda s: tuple(int(x) for x in re.findall(r"\d+", s)[:3]))[-1]
+          nums = tuple(int(x) for x in re.findall(r"\d+", agp)[:2])
+          if nums[0] >= 8:
+              jdk = "17"
+          elif nums[0] >= 7 or (nums[0] == 4 and nums[1] >= 2):
+              jdk = "11"
+          else:
+              jdk = "8"
+          sdks = [int(x) for x in re.findall(r"compileSdkVersion\s*(?:=\s*)?(?:rootProject\.ext\.)?['\"]?(\d+)", texts)]
+          sdks += [int(x) for x in re.findall(r"compileSdk\s*=\s*(\d+)", texts)]
+          if not sdks:
+              raise SystemExit("Không phát hiện được compileSdk; kiểm tra cấu hình dự án.")
+          build_tools = sorted(set(re.findall(r"buildToolsVersion\s+['\"]([^'\"]+)", texts)))
+          cmakes = sorted(set(re.findall(r"cmake\s+['\"]([^'\"]+)", texts)))
+          print(f"Gradle Wrapper: {gradle}; AGP: {agp}; JDK: {jdk}; compileSdk: {sorted(set(sdks))}; Build Tools: {build_tools}; CMake: {cmakes}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"gradle={gradle}\n")
+              f.write(f"agp={agp}\n")
+              f.write(f"java-version={jdk}\n")
+              f.write(f"platforms={' '.join('platforms;android-'+str(v) for v in sorted(set(sdks)))}\n")
+              f.write(f"build-tools={' '.join('build-tools;'+v for v in build_tools)}\n")
+              f.write(f"cmake={' '.join('cmake;'+v for v in cmakes)}\n")
+          PY
+
+      - name: Set up detected JDK
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '8'
+          java-version: ${{ steps.detect.outputs.java-version }}
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install Android build packages
+      - name: Install detected Android SDK packages
+        shell: bash
         run: |
-          sdkmanager "platform-tools" "platforms;android-28" "platforms;android-29" "platforms;android-30" "build-tools;28.0.2" "build-tools;29.0.2" "build-tools;30.0.3" "cmake;3.10.2"
+          set -euo pipefail
+          packages=(platform-tools)
+          read -r -a platforms <<< "${{ steps.detect.outputs.platforms }}"
+          read -r -a build_tools <<< "${{ steps.detect.outputs.build-tools }}"
+          read -r -a cmake <<< "${{ steps.detect.outputs.cmake }}"
+          packages+=("${platforms[@]}" "${build_tools[@]}" "${cmake[@]}")
+          sdkmanager "${packages[@]}"
 
-      - name: Validate Gradle wrapper
+      - name: Validate toolchain and Gradle wrapper
+        shell: bash
         run: |
-          test -f ./gradlew
-          chmod +x ./gradlew
-          java -version
-          ./gradlew --version
+          set -euo pipefail
+          java -version 2>&1 | tee toolchain.log
+          ./gradlew --version 2>&1 | tee -a toolchain.log
+          echo "Detected AGP=${{ steps.detect.outputs.agp }} Gradle=${{ steps.detect.outputs.gradle }} JDK=${{ steps.detect.outputs.java-version }}" | tee -a toolchain.log
 
-      - name: Build 32-bit debug APK
-        run: ./gradlew --no-daemon :app:assembleBlackBox32Debug
+      - name: Discover build and unit-test tasks
+        id: tasks
+        shell: bash
+        run: |
+          set -euo pipefail
+          ./gradlew --no-daemon tasks --all > gradle-tasks.txt 2>&1
+          # Current app has BlackBox32/BlackBox64 flavors. Discover all app debug assemble tasks.
+          mapfile -t assemble_tasks < <(grep -E '^[[:space:]]*assemble[A-Za-z0-9]*Debug([[:space:]]+-|$)' gradle-tasks.txt | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
+          if [ "${#assemble_tasks[@]}" -eq 0 ]; then
+            echo "::error::Không tìm thấy assemble*Debug task cho module app."
+            cat gradle-tasks.txt
+            exit 1
+          fi
+          printf '%s\n' "${assemble_tasks[@]}" | tee assemble-tasks.txt
+          printf 'tasks<<EOF\n%s\nEOF\n' "$(printf '%s\n' "${assemble_tasks[@]}")" >> "$GITHUB_OUTPUT"
+          mapfile -t tests < <(grep -E '^[[:space:]]*test[A-Za-z0-9]*UnitTest([[:space:]]+-|$)' gradle-tasks.txt | sed -E 's/^[[:space:]]*([^[:space:]]+).*/:app:\1/' | sort -u)
+          if [ "${#tests[@]}" -eq 0 ]; then
+            echo "Không tìm thấy unit-test task trong module app; unit test sẽ được đánh dấu SKIPPED."
+            echo "has-tests=false" >> "$GITHUB_OUTPUT"
+          else
+            printf '%s\n' "${tests[@]}" | tee unit-test-tasks.txt
+            printf 'test_tasks<<EOF\n%s\nEOF\n' "$(printf '%s\n' "${tests[@]}")" >> "$GITHUB_OUTPUT"
+            echo "has-tests=true" >> "$GITHUB_OUTPUT"
+          fi
 
-      - name: Build 64-bit debug APK
-        run: ./gradlew --no-daemon :app:assembleBlackBox64Debug
+      - name: Build debug APK variants
+        id: build
+        shell: bash
+        run: |
+          set -o pipefail
+          while IFS= read -r task; do
+            [ -n "$task" ] || continue
+            echo "===== Building $task ====="
+            ./gradlew --no-daemon "$task"
+          done < assemble-tasks.txt 2>&1 | tee build.log
 
-      - name: Upload debug APKs
+      - name: Run unit tests when available
+        id: unit-tests
+        if: steps.tasks.outputs.has-tests == 'true'
+        shell: bash
+        run: |
+          set -o pipefail
+          while IFS= read -r task; do
+            [ -n "$task" ] || continue
+            echo "===== Running $task ====="
+            ./gradlew --no-daemon "$task"
+          done < unit-test-tasks.txt 2>&1 | tee unit-tests.log
+
+      - name: Validate APK package, ABI, signature and installability metadata
+        id: validate
+        if: always() && steps.build.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p validation
+          shopt -s globstar nullglob
+          apks=(app/build/outputs/apk/**/*.apk)
+          if [ "${#apks[@]}" -eq 0 ]; then
+            echo "::error::Build báo thành công nhưng không tìm thấy APK."
+            exit 1
+          fi
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          AAPT="$BUILD_TOOLS/aapt"
+          APKSIGNER="$BUILD_TOOLS/apksigner"
+          : > validation/apk-validation.txt
+          for apk in "${apks[@]}"; do
+            echo "===== $apk =====" | tee -a validation/apk-validation.txt
+            unzip -t "$apk" >> validation/apk-validation.txt
+            "$AAPT" dump badging "$apk" > "validation/$(basename "$apk").badging.txt"
+            grep -m1 "^package:" "validation/$(basename "$apk").badging.txt" | tee -a validation/apk-validation.txt
+            grep -m1 "^native-code:" "validation/$(basename "$apk").badging.txt" | tee -a validation/apk-validation.txt || true
+            "$APKSIGNER" verify --verbose --print-certs "$apk" | tee -a validation/apk-validation.txt
+            "$AAPT" dump badging "$apk" | grep -q "^package: name='" || { echo "::error::Không đọc được package name: $apk"; exit 1; }
+            grep -q "Verified" validation/apk-validation.txt || { echo "::error::APK chưa xác minh được chữ ký: $apk"; exit 1; }
+          done
+          printf 'APK validation completed for %s APK(s).\n' "${#apks[@]}" | tee -a validation/apk-validation.txt
+
+      - name: Upload APK files
         if: always()
         uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
-          name: sang-re-clone-debug-apks
+          name: sang-re-clone-apks
           path: app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 14
+
+      - name: Upload build and diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        continue-on-error: true
+        with:
+          name: sang-re-clone-build-logs
+          path: |
+            build.log
+            unit-tests.log
+            toolchain.log
+            gradle-tasks.txt
+            assemble-tasks.txt
+            unit-test-tasks.txt
+            validation/**
+            **/build/reports/tests/**
+            **/build/test-results/**
+          if-no-files-found: warn
+          retention-days: 30
