@@ -68,12 +68,6 @@ jobs:
               f.write(f"cmake={' '.join('cmake;'+v for v in cmakes)}\n")
           PY
 
-      - name: Set up detected JDK
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: ${{ steps.detect.outputs.java-version }}
-
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
@@ -87,6 +81,12 @@ jobs:
           read -r -a cmake <<< "${{ steps.detect.outputs.cmake }}"
           packages+=("${platforms[@]}" "${build_tools[@]}" "${cmake[@]}")
           sdkmanager "${packages[@]}"
+
+      - name: Set up detected JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: ${{ steps.detect.outputs.java-version }}
 
       - name: Validate toolchain and Gradle wrapper
         shell: bash
