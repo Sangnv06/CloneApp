@@ -3,6 +3,7 @@ package top.niunaijun.blackbox.core;
 import android.util.Log;
 
 import top.niunaijun.blackbox.BlackBoxCore;
+import top.niunaijun.blackbox.app.BActivityThread;
 
 /**
  * Created by Milk on 4/30/21.
