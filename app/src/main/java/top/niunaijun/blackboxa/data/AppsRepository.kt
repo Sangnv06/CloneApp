@@ -179,8 +179,30 @@ class AppsRepository {
 
 
     fun launchApk(packageName: String, userId: Int, launchLiveData: MutableLiveData<Boolean>) {
-        val result = BlackBoxCore.get().launchApk(packageName, userId)
-        launchLiveData.postValue(result)
+        if (!AppManager.isCoreReady()) {
+            val error = AppManager.getLastError()
+                ?: "Lõi nhân bản chưa sẵn sàng. Hãy khởi động lại Sang Rề Clone."
+            AppManager.setLastError(error)
+            Log.e(TAG, "Blocked guest launch: package=$packageName userId=$userId; $error")
+            launchLiveData.postValue(false)
+            return
+        }
+
+        try {
+            Log.i(TAG, "Launching guest package=$packageName userId=$userId")
+            val result = BlackBoxCore.get().launchApk(packageName, userId)
+            if (result) {
+                AppManager.setLastError(null)
+            } else {
+                AppManager.setLastError("Không tìm thấy màn hình khởi chạy của ứng dụng nhân bản: $packageName")
+            }
+            launchLiveData.postValue(result)
+        } catch (error: Throwable) {
+            val detail = "Không mở được ứng dụng nhân bản: ${error.javaClass.simpleName}: ${error.message ?: "không có thông tin chi tiết"}"
+            AppManager.setLastError(detail)
+            Log.e(TAG, "Guest launch failed: package=$packageName userId=$userId", error)
+            launchLiveData.postValue(false)
+        }
     }
 
 
