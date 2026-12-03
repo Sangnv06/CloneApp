@@ -214,7 +214,7 @@ jobs:
         if: steps.validate.outcome == 'success' && runner.arch != 'ARM64'
         shell: bash
         run: |
-          echo "SKIPPED: runner architecture is \${{ runner.arch }}; ARM64 Android emulator images require an ARM64 host."
+          echo "SKIPPED: runner architecture is ${{ runner.arch }}; ARM64 Android emulator images require an ARM64 host."
           echo "APK build and static validation passed. Device installation/runtime remains unverified."
 
       - name: Install 64-bit APK on Android emulator
