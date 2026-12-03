@@ -208,8 +208,17 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # GitHub's standard Ubuntu hosted runners are x86_64. An ARM64 Android
+      # system image cannot boot under QEMU on that host architecture.
+      - name: Skip ARM64 emulator test on x86_64 runner
+        if: steps.validate.outcome == 'success' && runner.arch != 'ARM64'
+        shell: bash
+        run: |
+          echo "SKIPPED: runner architecture is \${{ runner.arch }}; ARM64 Android emulator images require an ARM64 host."
+          echo "APK build and static validation passed. Device installation/runtime remains unverified."
+
       - name: Install 64-bit APK on Android emulator
-        if: steps.validate.outcome == 'success'
+        if: steps.validate.outcome == 'success' && runner.arch == 'ARM64'
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 30
