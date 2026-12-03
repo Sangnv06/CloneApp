@@ -224,7 +224,12 @@ class AppsFragment : Fragment() {
             it?.run {
                 hideLoading()
                 if (!it) {
-                    toast(R.string.start_fail)
+                    val detail = top.niunaijun.blackboxa.app.AppManager.getLastError()
+                    if (detail.isNullOrBlank()) {
+                        toast(R.string.start_fail)
+                    } else {
+                        toast(detail)
+                    }
                 }
             }
         }
