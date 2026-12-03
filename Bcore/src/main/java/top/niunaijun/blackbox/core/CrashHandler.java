@@ -1,16 +1,14 @@
 package top.niunaijun.blackbox.core;
 
+import android.util.Log;
+
 import top.niunaijun.blackbox.BlackBoxCore;
 
 /**
  * Created by Milk on 4/30/21.
- * * ∧＿∧
- * (`･ω･∥
- * 丶　つ０
- * しーＪ
- * 此处无Bug
  */
 public class CrashHandler implements Thread.UncaughtExceptionHandler {
+    private static final String TAG = "BlackBoxGuestCrash";
     private Thread.UncaughtExceptionHandler mDefaultHandler;
 
     public static void create() {
@@ -24,9 +22,16 @@ public class CrashHandler implements Thread.UncaughtExceptionHandler {
 
     @Override
     public void uncaughtException(Thread t, Throwable e) {
+        Log.e(TAG, "Unhandled exception in virtual app process. thread="
+                + (t == null ? "unknown" : t.getName())
+                + ", guestPackage=" + BActivityThread.getAppPackageName()
+                + ", guestProcess=" + BActivityThread.getAppProcessName()
+                + ", userId=" + BActivityThread.getUserId(), e);
         if (BlackBoxCore.get().getExceptionHandler() != null) {
             BlackBoxCore.get().getExceptionHandler().uncaughtException(t, e);
         }
-        mDefaultHandler.uncaughtException(t, e);
+        if (mDefaultHandler != null) {
+            mDefaultHandler.uncaughtException(t, e);
+        }
     }
 }
